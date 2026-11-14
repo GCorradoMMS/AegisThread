@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping
+                                      https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+
+    <!-- XML mapping on purpose: PHP attributes would import Doctrine into
+         the Domain layer and violate its purity boundary (same convention
+         as User.User.orm.xml). -->
+    <entity name="AegisThread\Domain\Tenant\Tenant" table="tenants">
+        <id name="id" type="guid" column="id"/>
+        <field name="name" type="string" length="190" nullable="false"/>
+        <field name="createdAt" type="timestamptz_immutable" column="created_at" nullable="false"/>
+    </entity>
+</doctrine-mapping>

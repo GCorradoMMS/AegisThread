@@ -10,6 +10,9 @@
 # backend:   Symfony dev server (php -S) serving /api on container port 8080,
 #            published to the host on 127.0.0.1:8081 (8080 on the host is
 #            occupied by an unrelated service on this machine).
+# worker:    Messenger consumer for the ingestion queue (ADR-0011); own
+#            heartbeat-file healthcheck; restart wrapper over
+#            messenger:consume.
 # frontend:  Next.js standalone server (node:26-alpine) on 3000.
 #
 # Dev-only credentials. Constraint: POSTGRES_PASSWORD must not contain
@@ -62,7 +65,12 @@ services:
   backend:
     build: ./backend
     image: aegis-thread-backend:dev
-    command: ["php", "-S", "0.0.0.0:8080", "-t", "public", "public/index.php"]
+    # PHP limits sized for the ~50 MB submission bodies (R1, INGESTION_MAX_
+    # DOCUMENT_BYTES default 52428800): post_max_size/upload_max_filesize
+    # must exceed the configured limit and memory must hold the body while
+    # the transaction writes it. Applied to the php -S command line (the
+    # image bakes no php.ini — compose command overrides stay visible).
+    command: ["php", "-d", "memory_limit=512M", "-d", "post_max_size=64M", "-d", "upload_max_filesize=64M", "-S", "0.0.0.0:8080", "-t", "public", "public/index.php"]
     env_file:
       - path: backend/.env
         required: false
@@ -95,6 +103,41 @@ services:
       timeout: 5s
       retries: 6
       start_period: 15s
+
+  worker:
+    build: ./backend
+    image: aegis-thread-backend:dev
+    # The M2 ingestion worker (ADR-0011): consumes the async_ingestion
+    # queue off messenger_messages. --time-limit bounds each consume run;
+    # the wrapper loop restarts it and refreshes the heartbeat file the
+    # healthcheck reads (compose `restart` is the outer belt for a dead
+    # loop). Heartbeat discipline (anti-masking): the heartbeat is
+    # refreshed ONLY after a consume run that lasted >= 30 s (a steady
+    # healthy run is ~300 s, --time-limit=300), so a consume command that
+    # exits immediately (bad DSN/env) can NOT keep the heartbeat fresh.
+    # After 5 consecutive short-lived runs the wrapper exits non-zero so
+    # `restart: unless-stopped` restarts it — and because short-lived runs
+    # never refresh the heartbeat, the 360 s freshness window goes stale
+    # and the healthcheck marks the container unhealthy. Initial heartbeat
+    # at wrapper start: the wrapper process itself is alive; only the
+    # consume loop's progress is heartbeat-gated thereafter.
+    command: ["sh", "-c", "date +%s > /tmp/worker-heartbeat; short_runs=0; while true; do start=$$(date +%s); php -d memory_limit=512M bin/console messenger:consume async_ingestion --time-limit=300 --memory-limit=512M; rc=$$?; end=$$(date +%s); if [ $$((end - start)) -ge 30 ]; then short_runs=0; date +%s > /tmp/worker-heartbeat; else short_runs=$$(($$short_runs + 1)); echo \"worker: short-lived consume run (rc=$$rc, $$((end - start))s), consecutive=$$short_runs\" >&2; if [ \"$$short_runs\" -ge 5 ]; then echo 'worker: 5 consecutive short-lived consume runs; exiting for restart (crash-loop guard)' >&2; exit 1; fi; sleep 1; fi; done"]
+    env_file:
+      - path: backend/.env
+        required: false
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck:
+      # Own heartbeat-file check (not the backend's HTTP check): answers
+      # "is the worker making progress", independent of any HTTP surface.
+      # Freshness window 360 s > the ~300 s steady-state refresh cadence.
+      test: ["CMD-SHELL", "now=$$(date +%s); hb=$$(cat /tmp/worker-heartbeat 2>/dev/null || echo 0); test $$((now - hb)) -lt 360"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
 
   frontend:
     build: ./frontend

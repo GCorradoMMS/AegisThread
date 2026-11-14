@@ -1,0 +1,19 @@
+# Test-environment-only Messenger additions for the async robustness
+# suites (WP11): a routed, ALWAYS-FAILING test message lets the retry
+# backoff be observed EXACTLY through the real worker code path — the
+# production ingestion message cannot serve this: its second delivery
+# no-ops by design (terminal failures are persisted, R5), so the
+# transport-level retry count would never exhaust.
+#
+# Nothing here exists outside the test environment; the committed
+# production wiring stays in config/packages/messenger.yaml.
+framework:
+    messenger:
+        routing:
+            AegisThread\Tests\Support\Messenger\AlwaysFailingTestMessage: async_ingestion
+
+services:
+    AegisThread\Tests\Support\Messenger\AlwaysFailingTestHandler:
+        public: false
+        tags:
+            - { name: messenger.message_handler }

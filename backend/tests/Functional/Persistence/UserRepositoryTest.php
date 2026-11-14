@@ -8,6 +8,7 @@ use AegisThread\Domain\User\UserRepository;
 use AegisThread\Infrastructure\Persistence\Doctrine\DoctrineUserRepository;
 use AegisThread\Infrastructure\Persistence\Doctrine\UserFactory;
 use AegisThread\Tests\Support\DatabaseMigrations;
+use AegisThread\Tests\Support\RawSchemaFixtures;
 use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
@@ -42,7 +43,11 @@ final class UserRepositoryTest extends KernelTestCase
         DatabaseMigrations::assertDatabaseExists($this->connection);
         DatabaseMigrations::migrate();
 
-        $this->connection->executeStatement('DELETE FROM users');
+        // The FK-ordered purge clears documents/chunks/denials of earlier
+        // runs that would block the users delete (documents_owner_fk); the
+        // deterministic default tenant mirrors the migration backfill.
+        RawSchemaFixtures::purgeApplicationData($this->connection);
+        RawSchemaFixtures::seedTenant($this->connection);
 
         // The container resolves the UserRepository port lazily through the
         // autowired single-implementation alias, which stays private (and is
@@ -58,7 +63,7 @@ final class UserRepositoryTest extends KernelTestCase
         // Whole-second timestamp: the datetimetz mapping persists seconds.
         $createdAt = new \DateTimeImmutable('2026-01-15T10:30:00+00:00');
 
-        $user = (new UserFactory())->create('ada@example.com', $createdAt);
+        $user = (new UserFactory())->create('ada@example.com', RawSchemaFixtures::DEFAULT_TENANT_ID, $createdAt);
         $this->repository->save($user);
 
         $found = $this->repository->findByEmail('ada@example.com');
@@ -66,6 +71,7 @@ final class UserRepositoryTest extends KernelTestCase
         self::assertNotNull($found);
         self::assertSame($user->id(), $found->id());
         self::assertSame($user->email(), $found->email());
+        self::assertSame(RawSchemaFixtures::DEFAULT_TENANT_ID, $found->tenantId());
         self::assertSame(
             $createdAt->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
             $found->createdAt()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),

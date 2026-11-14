@@ -43,6 +43,8 @@ record() { # record <ID> <PASS|FAIL> [note]
 }
 
 # V1 (AC-1): every deliverable exists.
+# Adapted for M2, 2026-11-01: the file list is extended with ADR-0010,
+# ADR-0011, and ADR-0012.
 echo "--- V1 (AC-1): every deliverable exists ---"
 v1_missing=0
 for f in README.md docs/product/product-vision.md docs/product/mvp-scope.md \
@@ -55,7 +57,11 @@ for f in README.md docs/product/product-vision.md docs/product/mvp-scope.md \
          docs/adr/0005-ohttp-behind-transport-abstraction.md \
          docs/adr/0006-ai-runtime-orchestration-deferred.md \
          docs/adr/0007-mcp-capability-boundary.md \
-         docs/adr/0008-provider-neutral-ai-boundary.md; do
+         docs/adr/0008-provider-neutral-ai-boundary.md \
+         docs/adr/0009-symfony-8x-line-and-php-runtime.md \
+         docs/adr/0010-single-tenant-deployment-with-row-level-tenant-scoping.md \
+         docs/adr/0011-asynchronous-processing-on-postgresql-messenger.md \
+         docs/adr/0012-embedding-dimension-deployment-configuration.md; do
   test -f "$f" && echo "OK $f" || { echo "MISSING $f"; v1_missing=1; }
 done
 [ "$v1_missing" -eq 0 ] && record V1 PASS || record V1 FAIL "missing deliverable(s) listed above"
@@ -186,16 +192,17 @@ else
 fi
 
 # V10 (AC-18): every new document and README carries the dated header line.
-# Adapted for M1, 2026-10-25: the pattern accepts Increment 0 documents dated
-# 2026-10-24 and M1 documents dated 2026-10-25, and the file list is extended
-# with ADR-0009 (glob widened to 000[1-9]) and docs/development/setup.md.
+# Adapted for M2, 2026-11-01: the pattern accepts Increment 0 documents
+# dated 2026-10-24, M1 documents dated 2026-10-25, and M2 documents dated
+# 2026-11-01; the ADR glob is widened to cover ADR-0001 through ADR-0019
+# (0010–0012 added this increment).
 echo "--- V10 (AC-18): dated header line on every new document and README ---"
 v10_bad=0
 for f in README.md docs/product/product-vision.md docs/product/mvp-scope.md \
          docs/product/glossary.md docs/architecture/system-design.md \
-         docs/development/implementation-plan.md docs/adr/000[1-9]-*.md \
+         docs/development/implementation-plan.md docs/adr/00[01][0-9]-*.md \
          docs/development/setup.md; do
-  grep -qE "^Date: 2026-10-(24|25)" "$f" && echo "OK $f" || { echo "MISSING DATE $f"; v10_bad=1; }
+  grep -qE "^Date: 2026-10-(24|25)|^Date: 2026-11-01" "$f" && echo "OK $f" || { echo "MISSING DATE $f"; v10_bad=1; }
 done
 [ "$v10_bad" -eq 0 ] && record V10 PASS || record V10 FAIL "files without dated header listed above"
 
@@ -209,13 +216,14 @@ v11_count=$(grep -o "2026-10-24" docs/architecture/system-design.md | wc -l)
 echo "count=$v11_count"
 [ "$v11_count" -ge 5 ] && record V11 PASS || record V11 FAIL "expected >= 5"
 
-# V12 (AC-2): exactly 14 decision rows in the traceability table.
-# Adapted for M1, 2026-10-25: rows D-13 (ADR-0009, OQ-02 closure) and D-14
-# (OQ-14 closure) were appended, raising the expected count from 12 to 14.
-echo "--- V12 (AC-2): exactly 14 decision rows in the traceability table ---"
+# V12 (AC-2): exactly 17 decision rows in the traceability table.
+# Adapted for M2, 2026-11-01: rows D-15 (ADR-0010, OQ-01 closure), D-16
+# (ADR-0011, OQ-07 closure), and D-17 (ADR-0012, OQ-05 dimension
+# annotation) were appended, raising the expected count from 14 to 17.
+echo "--- V12 (AC-2): exactly 17 decision rows in the traceability table ---"
 v12_count=$(grep -cE '^\| D-' docs/development/implementation-plan.md)
 echo "count=$v12_count"
-[ "$v12_count" -eq 14 ] && record V12 PASS || record V12 FAIL "expected 14"
+[ "$v12_count" -eq 17 ] && record V12 PASS || record V12 FAIL "expected 17"
 
 # V13 (AC-16): the register has exactly the contiguous rows OQ-01..OQ-17 and
 # no row has an empty cell.

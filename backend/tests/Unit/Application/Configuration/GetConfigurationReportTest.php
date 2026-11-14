@@ -5,10 +5,14 @@ declare(strict_types=1);
 namespace AegisThread\Tests\Unit\Application\Configuration;
 
 use AegisThread\Application\Configuration\GetConfigurationReport;
+use AegisThread\Application\Configuration\IngestionTransportReader;
 use AegisThread\Application\Configuration\MigrationsSection;
 use AegisThread\Application\Configuration\RequiredVariablesReader;
 use AegisThread\Application\Configuration\RequiredVariableStatus;
+use AegisThread\Application\Ingestion\IngestionSettings;
 use AegisThread\Tests\Support\Fakes\FakeDatabaseHealthProbe;
+use AegisThread\Tests\Support\Fakes\FakeIngestionSettings;
+use AegisThread\Tests\Support\Fakes\FakeIngestionTransportReader;
 use AegisThread\Tests\Support\Fakes\FakeMigrationStateReader;
 use AegisThread\Tests\Support\Fakes\FakePgvectorAvailabilityProbe;
 use AegisThread\Tests\Support\Fakes\FakeRequiredVariablesReader;
@@ -48,6 +52,15 @@ final class GetConfigurationReportTest extends TestCase
         self::assertSame('20260201000000', $report->migrations->latest);
         self::assertTrue($report->extensions->pgvector->available);
         self::assertSame('0.8.0', $report->extensions->pgvector->version);
+        self::assertSame(52428800, $report->ingestion->maxDocumentBytes);
+        self::assertSame(1536, $report->ingestion->embeddingDimension);
+        self::assertNotNull($report->ingestion->retry);
+        self::assertSame(3, $report->ingestion->retry->count);
+        self::assertSame(60000, $report->ingestion->retry->delayMs);
+        self::assertSame(2.0, $report->ingestion->retry->multiplier);
+        self::assertNotNull($report->ingestion->transport);
+        self::assertSame('doctrine', $report->ingestion->transport->type);
+        self::assertTrue($report->ingestion->transport->failureTransport);
     }
 
     public function testPendingMigrationsAreReportedAsPending(): void
@@ -134,7 +147,7 @@ final class GetConfigurationReportTest extends TestCase
         $decoded = JsonBody::decode(\json_encode($this->useCase()(), \JSON_THROW_ON_ERROR));
 
         self::assertSame(
-            ['environment', 'runtime', 'database', 'migrations', 'extensions', 'generatedAt'],
+            ['environment', 'runtime', 'database', 'migrations', 'extensions', 'ingestion', 'generatedAt'],
             \array_keys($decoded),
         );
         self::assertSame(['name', 'requiredVariables'], \array_keys(JsonBody::section($decoded, 'environment')));
@@ -142,6 +155,13 @@ final class GetConfigurationReportTest extends TestCase
         self::assertSame(['reachable', 'serverVersion'], \array_keys(JsonBody::section($decoded, 'database')));
         self::assertSame(['state', 'executed', 'latest'], \array_keys(JsonBody::section($decoded, 'migrations')));
         self::assertSame(['pgvector'], \array_keys(JsonBody::section($decoded, 'extensions')));
+        $ingestion = JsonBody::section($decoded, 'ingestion');
+        self::assertSame(
+            ['maxDocumentBytes', 'embeddingDimension', 'retry', 'transport'],
+            \array_keys($ingestion),
+        );
+        self::assertSame(['count', 'delayMs', 'multiplier'], \array_keys(JsonBody::section($ingestion, 'retry')));
+        self::assertSame(['type', 'failureTransport'], \array_keys(JsonBody::section($ingestion, 'transport')));
         self::assertSame(
             ['available', 'version'],
             \array_keys(JsonBody::section(JsonBody::section($decoded, 'extensions'), 'pgvector')),
@@ -161,6 +181,8 @@ final class GetConfigurationReportTest extends TestCase
         ?FakePgvectorAvailabilityProbe $pgvectorAvailabilityProbe = null,
         ?FakeDatabaseHealthProbe $databaseHealthProbe = null,
         ?RequiredVariablesReader $requiredVariablesReader = null,
+        ?IngestionSettings $ingestionSettings = null,
+        ?IngestionTransportReader $ingestionTransportReader = null,
     ): GetConfigurationReport {
         return new GetConfigurationReport(
             databaseHealthProbe: $databaseHealthProbe ?? new FakeDatabaseHealthProbe(available: true),
@@ -175,6 +197,9 @@ final class GetConfigurationReportTest extends TestCase
                     'DATABASE_URL' => true,
                     'APP_SECRET' => false,
                 ]),
+            ingestionSettings: $ingestionSettings ?? new FakeIngestionSettings(),
+            ingestionTransportReader: $ingestionTransportReader
+                ?? new FakeIngestionTransportReader(type: 'doctrine', failureTransportEnabled: true),
         );
     }
 }

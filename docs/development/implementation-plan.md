@@ -183,6 +183,9 @@ Each human-fixed decision maps to **exactly one** authoritative location.
 | D-12 | Citations reference evidence actually retrieved for the answer; model-invented references never appear. | [MVP scope: FR-CIT](../product/mvp-scope.md#functional-requirements) | [MVP scope: C-2](../product/mvp-scope.md#capability-table) |
 | D-13 | The Symfony version line is the 8.x line (starting at 8.1) with PHP 8.5 as the Docker runtime of record. | [ADR-0009](../adr/0009-symfony-8x-line-and-php-runtime.md#decision) | [System design: Technology stack](../architecture/system-design.md#technology-stack) |
 | D-14 | A Next.js web client is in MVP scope; delivery lands in the affected milestones. | [Register: OQ-14 resolution note](#open-questions-and-assumptions-register) | [MVP non-goals](../product/mvp-scope.md#mvp-non-goals) |
+| D-15 | Deployments are single-tenant per deployment, and tenant isolation is enforced at the row level in the storage layer; PostgreSQL row-level security is deferred to post-M2 hardening. | [ADR-0010](../adr/0010-single-tenant-deployment-with-row-level-tenant-scoping.md#decision) | [System design: Privacy and data protection requirements](../architecture/system-design.md#privacy-and-data-protection-requirements) |
+| D-16 | Asynchronous processing runs on Symfony Messenger over the PostgreSQL Doctrine transport, with identifier-only queue payloads, a failure transport, and delete-wins semantics. | [ADR-0011](../adr/0011-asynchronous-processing-on-postgresql-messenger.md#decision) | [System design: Asynchronous processing](../architecture/system-design.md#asynchronous-processing) |
+| D-17 | The embedding dimension is deployment configuration (default 1536) checked against the fixed migration-defined schema and adapter; a mismatch fails safe, schema changes require a reviewed migration, and provider selection remains open. | [ADR-0012](../adr/0012-embedding-dimension-deployment-configuration.md#decision) | [Register: OQ-05](#open-questions-and-assumptions-register) |
 
 \* Note: the same principle appears in `AGENTS.md` as daily engineering
 guidance; that file is guidance, not the decision record — the authoritative
@@ -194,13 +197,13 @@ Register entries are never deleted; they are closed with a resolution note.
 
 | ID | Question | Impact if unresolved | Proposed next step | Status |
 |---|---|---|---|---|
-| OQ-01 | Which tenancy and deployment topology applies (single-tenant deployment per customer, or multi-tenant deployment)? Tenant data isolation is a hard requirement either way; only the topology is undecided. | Determines whether isolation is enforced at the schema level or the deployment level; blocks M2 storage design. | Decide in an architecture review with the human owner before M2; record the outcome as an ADR. | Open |
+| OQ-01 | Which tenancy and deployment topology applies (single-tenant deployment per customer, or multi-tenant deployment)? Tenant data isolation is a hard requirement either way; only the topology is undecided. | Determines whether isolation is enforced at the schema level or the deployment level; blocks M2 storage design. | Decide in an architecture review with the human owner before M2; record the outcome as an ADR. | Closed 2026-11-01 — ADR-0010: single-tenant deployment with row-level tenant scoping; PostgreSQL RLS deferred to post-M2 hardening. |
 | OQ-02 | Symfony version line: 7.4 LTS or the 8.x line? | Fixes the PHP floor (8.2 vs 8.4) and the support window; blocks the M1 skeleton bootstrap. | Decide at M1 start using the verified fact-set in the [technology stack](../architecture/system-design.md#technology-stack); record as a short ADR. | Closed 2026-10-25 — ADR-0009. |
 | OQ-03 | Commit-pin strategy and adoption gate for the release-less OHTTP candidate library. | An unpinned, release-less dependency is an uncontrolled supply chain; blocks M5. | Security-review the single upstream commit; define the commit-pin and acceptance tests before M5. | Open |
 | OQ-04 | Upgrade and maturity policy for the Tier-3 MCP PHP SDK. | The youngest SDK tier carries breaking-protocol churn risk for the tool surface; blocks M6. | Define version-pinning and upgrade monitoring at M6 entry. | Open |
-| OQ-05 | Which AI provider and embedding model? | Gates real model calls in M3 (M3 proceeds on test adapters; real calls stay gated); the embedding-model choice fixes embedding dimensions, which M2's vector schema needs (the vector capability itself remains Proposed per [ADR-0002](../adr/0002-postgresql-source-of-truth.md) pending M2 confirmation) before schema freeze; determines which provider retention/training terms must be recorded at the boundary. | Evaluate candidates behind the [ADR-0008](../adr/0008-provider-neutral-ai-boundary.md) seam, including their retention/training terms (zero-retention endpoints or user-facing disclosure); the human owner selects the provider and embedding model; embedding dimensions must be fixed before M2 schema freeze; provider selection gates M3 real model calls; record the choice and its privacy terms as an ADR. | Open |
+| OQ-05 | Which AI provider and embedding model? | Gates real model calls in M3 (M3 proceeds on test adapters; real calls stay gated); the embedding-model choice fixes embedding dimensions, which M2's vector schema needed (the vector capability itself remains Proposed per [ADR-0002](../adr/0002-postgresql-source-of-truth.md) pending M2 confirmation) before schema freeze; determines which provider retention/training terms must be recorded at the boundary. | Evaluate candidates behind the [ADR-0008](../adr/0008-provider-neutral-ai-boundary.md) seam, including their retention/training terms (zero-retention endpoints or user-facing disclosure); the human owner selects the provider and embedding model; embedding dimensions must be fixed before M2 schema freeze; provider selection gates M3 real model calls; record the choice and its privacy terms as an ADR. | Open — dimension sub-question resolved 2026-11-01 ([ADR-0012](../adr/0012-embedding-dimension-deployment-configuration.md): deployment-configured dimension, default 1536, mismatch fails safe); the provider and embedding-model selection, and its privacy terms, remain open and still gate M3 real model calls. |
 | OQ-06 | Which concrete evaluation datasets and metric thresholds? | Without them the evaluation harness cannot run and the no-claims policy stays in force; blocks M4 completion. | Select licensed, tenant-representative, held-out datasets and thresholds with the human owner before the M4 harness executes; record them here with sources. | Open |
-| OQ-07 | Which queue transport for asynchronous processing — including payload sensitivity (identifiers and references over content), broker encryption at rest, and broker access control? | Determines an infrastructure dependency and the failure semantics of async processing; blocks M2. | Decide together with OQ-01 at M2 planning; record here. | Open |
+| OQ-07 | Which queue transport for asynchronous processing — including payload sensitivity (identifiers and references over content), broker encryption at rest, and broker access control? | Determines an infrastructure dependency and the failure semantics of async processing; blocks M2. | Decide together with OQ-01 at M2 planning; record here. | Closed 2026-11-01 — ADR-0011: Symfony Messenger over the PostgreSQL Doctrine transport; identifier-only payloads (enforced by DTO construction and marker-scan tests over the queue rows, including the failure queue); queue rows live in the PostgreSQL source of truth, so broker-at-rest and access-control questions collapse onto the database's own controls; delete-wins and atomic enqueue verified. |
 | OQ-08 | Gateway key management and rotation operations (generate, advertise, rotate, retire). | Key compromise or uncoordinated rotation breaks the submission path or its unlinkability; blocks M5 operations. | Design the key lifecycle operations and the authenticated key-distribution channel before M5. | Open |
 | OQ-09 | Network-level egress control (required by the DNS-rebinding caveat). | Application-level target validation alone is insufficient; without network egress control the defense-in-depth requirement is unmet; blocks M5 deployment. | Specify network-policy egress rules in the deployment design before M5. | Open |
 | OQ-10 | Replay-tracking hardening beyond the RFC's Date recommendation. | Untracked replays within the accepted window could re-execute captured requests; the risk level is unassessed. | Assess replay impact on this product's operations and decide whether to implement tracking before M5. | Open |
@@ -228,6 +231,8 @@ scoped to its target file can assert "exactly once".
 
 ```bash
 # V1 (AC-1): every deliverable exists.
+# Adapted for M2, 2026-11-01: the file list is extended with ADR-0010,
+# ADR-0011, and ADR-0012.
 for f in README.md docs/product/product-vision.md docs/product/mvp-scope.md \
          docs/product/glossary.md docs/architecture/system-design.md \
          docs/development/implementation-plan.md \
@@ -238,7 +243,11 @@ for f in README.md docs/product/product-vision.md docs/product/mvp-scope.md \
          docs/adr/0005-ohttp-behind-transport-abstraction.md \
          docs/adr/0006-ai-runtime-orchestration-deferred.md \
          docs/adr/0007-mcp-capability-boundary.md \
-         docs/adr/0008-provider-neutral-ai-boundary.md; do
+         docs/adr/0008-provider-neutral-ai-boundary.md \
+         docs/adr/0009-symfony-8x-line-and-php-runtime.md \
+         docs/adr/0010-single-tenant-deployment-with-row-level-tenant-scoping.md \
+         docs/adr/0011-asynchronous-processing-on-postgresql-messenger.md \
+         docs/adr/0012-embedding-dimension-deployment-configuration.md; do
   test -f "$f" && echo "OK $f" || echo "MISSING $f"
 done
 
@@ -309,15 +318,15 @@ grep -c "gateway sees content by design" docs/architecture/system-design.md  # e
 grep -c "independently operated" docs/architecture/system-design.md       # expect >= 1
 
 # V10 (AC-18): every new document and README carries the dated header line.
-# Adapted for M1, 2026-10-25: the pattern accepts Increment 0 documents
-# dated 2026-10-24 and M1 documents dated 2026-10-25, and the file list is
-# extended with ADR-0009 (glob widened to 000[1-9]) and the new M1 document
-# docs/development/setup.md.
+# Adapted for M2, 2026-11-01: the pattern accepts Increment 0 documents
+# dated 2026-10-24, M1 documents dated 2026-10-25, and M2 documents dated
+# 2026-11-01; the ADR glob is widened to cover ADR-0001 through ADR-0019
+# (0010–0012 added this increment).
 for f in README.md docs/product/product-vision.md docs/product/mvp-scope.md \
          docs/product/glossary.md docs/architecture/system-design.md \
-         docs/development/implementation-plan.md docs/adr/000[1-9]-*.md \
+         docs/development/implementation-plan.md docs/adr/00[01][0-9]-*.md \
          docs/development/setup.md; do
-  grep -qE "^Date: 2026-10-(24|25)" "$f" && echo "OK $f" || echo "MISSING DATE $f"
+  grep -qE "^Date: 2026-10-(24|25)|^Date: 2026-11-01" "$f" && echo "OK $f" || echo "MISSING DATE $f"
 done
 
 # V11 (AC-11): the verified date appears at least 5 times in system-design.md.
@@ -327,10 +336,11 @@ done
 # 2026-10-24 keeps that date.
 grep -o "2026-10-24" docs/architecture/system-design.md | wc -l   # expect >= 5
 
-# V12 (AC-2): exactly 14 decision rows in the traceability table.
-# Adapted for M1, 2026-10-25: rows D-13 (ADR-0009, OQ-02 closure) and D-14
-# (OQ-14 closure) were appended, raising the expected count from 12 to 14.
-grep -cE '^\| D-' docs/development/implementation-plan.md          # expect 14
+# V12 (AC-2): exactly 17 decision rows in the traceability table.
+# Adapted for M2, 2026-11-01: rows D-15 (ADR-0010, OQ-01 closure), D-16
+# (ADR-0011, OQ-07 closure), and D-17 (ADR-0012, OQ-05 dimension
+# annotation) were appended, raising the expected count from 14 to 17.
+grep -cE '^\| D-' docs/development/implementation-plan.md          # expect 17
 
 # V13 (AC-16): the register has exactly the contiguous rows OQ-01..OQ-17 and
 # no row has an empty cell.

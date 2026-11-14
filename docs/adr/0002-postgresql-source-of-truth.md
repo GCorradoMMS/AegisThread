@@ -27,11 +27,14 @@ system of truth for AegisThread. Specifically:
   may exist to serve performance, but every derived artifact is
   **rebuildable from PostgreSQL-resident source data** and is never
   authoritative.
-- **pgvector** is recorded as a *Proposed* capability for vector retrieval
-  inside PostgreSQL, pending confirmation during M2 storage design
-  ([implementation plan: Milestones](../development/implementation-plan.md#milestones));
-  embedding dimensions additionally depend on OQ-05 in the
-  [register](../development/implementation-plan.md#open-questions-and-assumptions-register).
+- **pgvector** was recorded as a *Proposed* capability for vector retrieval
+  inside PostgreSQL, pending confirmation during M2 storage design. It was
+  **confirmed on 2026-11-01** during M2: the frozen schema stores chunk
+  embeddings as a `vector(1536)` column with an HNSW index over cosine
+  distance, exercised against the live database (dimension typmod
+  enforcement, index presence, nearest-neighbor search, wrong-width
+  rejection — the deployment dimension itself is configuration per
+  [ADR-0012](0012-embedding-dimension-deployment-configuration.md)).
   No vector store outside PostgreSQL is introduced.
 
 ## Rationale

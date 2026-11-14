@@ -1,14 +1,14 @@
 <!-- aegis-thread doc header -->
 # Setup
 
-Status: Current (M1 — describes the development stack as implemented)
-Date: 2026-10-25
+Status: Current (M2 — describes the development stack as implemented)
+Date: 2026-11-01
 
-This document describes the M1 development environment: how to start the
+This document describes the M2 development environment: how to start the
 Docker Compose stack, which URLs and environment variables it uses, and
 which checks a developer runs locally. The
 [implementation plan](implementation-plan.md) remains the authority for
-what M1 delivers.
+what M2 delivers.
 
 ## Prerequisites
 
@@ -23,8 +23,9 @@ what M1 delivers.
 
 ```console
 $ docker compose up -d --build
-$ docker compose ps                 # wait until postgres, backend, and
-                                    # frontend all report (healthy)
+$ docker compose ps                 # wait until postgres, backend,
+                                    # worker, and frontend all report
+                                    # (healthy)
 $ curl -fsS http://127.0.0.1:8081/api/health
 $ docker compose down               # add -v to also delete the data volume
 ```
@@ -50,10 +51,11 @@ Copying the root `.env.example` to `.env` is **optional**. Exact behavior:
 | Service | URL | Notes |
 |---|---|---|
 | frontend | http://127.0.0.1:3000 | Next.js; renders the backend status (healthy / degraded / unavailable) |
-| backend | http://127.0.0.1:8081 | Symfony; `GET /api/health`, `GET /api/configuration` |
+| backend | http://127.0.0.1:8081 | Symfony; `GET /api/health`, `GET /api/configuration`, and the M2 document surface (`POST/GET/DELETE /api/documents`) |
+| worker | — (no port) | Messenger consumer for the ingestion queue (ADR-0011); heartbeat-file healthcheck |
 | postgres | 127.0.0.1:5432 | PostgreSQL 18 + pgvector 0.8.7 (image `pgvector/pgvector:0.8.7-pg18`) |
 
-All three ports are bound to `127.0.0.1` only (the backend's host port is
+All ports are bound to `127.0.0.1` only (the backend's host port is
 8081; the container port remains 8080). The skeleton MUST NOT be exposed
 beyond loopback: no authentication exists yet — the security baseline is
 an open decision
@@ -61,6 +63,21 @@ an open decision
 and no network controls exist. Until both are in place, loopback-only
 binding is the only permitted exposure; this document states no firewall
 or network-policy claims beyond the compose binding itself.
+
+### The worker service
+
+The `worker` service runs the same backend dev image and consumes the
+`async_ingestion` queue (`php bin/console messenger:consume
+async_ingestion --time-limit=300 --memory-limit=512M`) under a restart
+wrapper: each consume run is bounded, the wrapper refreshes a heartbeat
+file between runs, and the healthcheck fails only when that file goes
+stale (360 s) — "is the worker making progress", not "is a process
+alive". The compose `restart` policy is the outer belt. Tasks are rows in
+`messenger_messages` (PostgreSQL, per
+[ADR-0011](../adr/0011-asynchronous-processing-on-postgresql-messenger.md)),
+so a stopped or crashed worker loses nothing; `docker compose stop worker`
+is safe at any time and a later `docker compose start worker` resumes
+from the queue.
 
 ### Before any non-loopback exposure
 
@@ -93,6 +110,11 @@ where the variable is read.
 | `APP_SECRET` | backend (Symfony) | Framework secret; required by the boot guard | `dev_only_not_a_secret_change_me` | yes — must be replaced with a generated value in every real environment |
 | `APP_DEBUG` | backend (Symfony) | Debug mode (detailed error pages). Explicit in `backend/.env.example` because Symfony would otherwise silently default it to enabled outside `prod` — a deliberate loopback-only dev choice (see the checklist below) | `1` | no — but it must be `0` before any non-loopback exposure |
 | `DEFAULT_URI` | backend (Symfony) | Base URI for URL generation in non-HTTP (CLI) contexts (`framework.router.default_uri`) | `http://localhost:8080` | no |
+| `INGESTION_MAX_DOCUMENT_BYTES` | backend + worker (Symfony) | Submission size limit in bytes (R1); submissions above it are rejected with 413 | `52428800` | no |
+| `EMBEDDING_DIMENSION` | backend + worker (Symfony) | Embedding dimension the adapter produces and the pipeline validates against the schema column (R18, ADR-0012); a disagreement with the `vector(1536)` column fails ingestion terminally | `1536` | no |
+| `INGESTION_RETRY_COUNT` | backend + worker (Messenger) | Transport retry count before a failing task moves to the failure transport (ADR-0011) | `3` | no |
+| `INGESTION_RETRY_DELAY_MS` | backend + worker (Messenger) | Initial retry delay in milliseconds (multiplier grows it) | `60000` | no |
+| `INGESTION_RETRY_MULTIPLIER` | backend + worker (Messenger) | Retry backoff multiplier | `2.0` | no |
 | `BACKEND_BASE_URL` | frontend (Next.js server process) | Base URL the server uses to fetch `/api/health`; server-only — never prefix with `NEXT_PUBLIC_` | `http://localhost:8081` (code fallback; the compose stack sets `http://backend:8080`) | no |
 
 Notes:
@@ -164,6 +186,98 @@ $ echo "SELECT 'CREATE DATABASE aegisthread_test' WHERE NOT EXISTS \
 $ docker compose run --rm backend vendor/bin/phpunit --group requires-db
 ```
 
+Run `requires-db` suites serially. They share and purge data in the same
+scratch test database, so concurrent invocations against that database can
+interfere with one another.
+
+## M2 ingestion: usage and operator procedures
+
+### Identity (provisional, no security claims)
+
+The document routes resolve identity from the documented **`X-Aegis-User`
+request header** (a user id from the `users` table; the user's row also
+determines the tenant). The header is UNAUTHENTICATED — provisional
+identity for development while the auth baseline is open
+([OQ-16](implementation-plan.md#open-questions-and-assumptions-register));
+no security property is claimed for it. An unresolvable identity is
+denied like any other denial: a persisted denial record first
+([ADR-0010](../adr/0010-single-tenant-deployment-with-row-level-tenant-scoping.md),
+R14), then a static 404.
+
+User and tenant rows are operator data — create them as needed:
+
+```console
+$ docker compose exec -T postgres psql -U aegisthread -d aegisthread \
+    -c "INSERT INTO users (id, email, tenant_id, created_at)
+        VALUES ('<uuid>', 'dev@example.com', '00000000-0000-0000-0000-000000000001', now())"
+```
+
+### Document lifecycle
+
+```console
+# Submit (raw bytes as the body; identifiers-only 202 answer):
+$ curl -sS -X POST -H 'Content-Type: text/plain' -H 'X-Aegis-User: <user-id>' \
+    --data-binary @document.txt http://127.0.0.1:8081/api/documents
+{"documentId":"…","status":"pending"}
+
+# Poll state; reason codes surface here for failed documents (R5):
+$ curl -sS -H 'X-Aegis-User: <user-id>' http://127.0.0.1:8081/api/documents/<id>
+
+# Derived artifacts (extracted text, chunks, embedding dimensions):
+$ curl -sS -H 'X-Aegis-User: <user-id>' http://127.0.0.1:8081/api/documents/<id>/artifacts
+
+# List the caller's own documents; delete (cascades derived data, purges
+# queued and failed tasks for the document):
+$ curl -sS -H 'X-Aegis-User: <user-id>' http://127.0.0.1:8081/api/documents
+$ curl -sS -X DELETE -H 'X-Aegis-User: <user-id>' http://127.0.0.1:8081/api/documents/<id>
+```
+
+Submission rejections map to defined error bodies: 415 unsupported
+content type, 413 over `INGESTION_MAX_DOCUMENT_BYTES`, 400 empty body.
+Accepted submissions commit the document row and its queue task in ONE
+transaction (atomic enqueue, ADR-0011) and answer 202 immediately.
+
+### Rebuild derived artifacts (R17)
+
+```console
+$ docker compose exec backend php bin/console aegis:ingestion:rebuild-artifacts --all
+$ docker compose exec backend php bin/console aegis:ingestion:rebuild-artifacts --document=<id>
+```
+
+The rebuild re-runs the same parse → chunk → embed → store pipeline over
+the authoritative source content; output carries identifiers and lengths
+only.
+
+### Latency demonstration (NF1, reference stack only)
+
+```console
+$ docker compose exec backend \
+    php -d memory_limit=1G bin/console aegis:ingestion:latency-demo
+```
+
+Submits 20 documents spanning ~1 KiB to ~50 MB, polls to completion,
+writes `var/ingestion-latency.csv` (per-document sizes and timings), and
+FAILS unless ≥95 % complete within 300 s. Options: `--documents`,
+`--min-bytes`, `--max-bytes`, `--timeout-seconds`, `--csv`.
+
+### Failure transport (R8)
+
+Tasks that fail through every retry sit in the `failed` queue for
+operator inspection — no silent drop, no auto-redelivery:
+
+```console
+$ docker compose exec backend php bin/console messenger:failed:show
+$ docker compose exec backend php bin/console messenger:failed:retry <id>   # explicit operator action
+$ docker compose exec backend php bin/console messenger:failed:remove <id>  # explicit operator action
+```
+
+Terminal ingestion failures (unsupported/malformed/empty/dimension
+mismatch) are a different path by design: the document itself carries the
+failure — `status=failed` with the machine-readable reason code (R5) —
+and the task acknowledges on redelivery instead of retrying forever.
+Deleting the document removes its queued and failed task rows in the same
+transaction (R11).
+
 ## Dev-grade caveats
 
 - The backend serves through `php -S`, PHP's single-threaded development
@@ -188,11 +302,15 @@ $ docker compose run --rm backend vendor/bin/phpunit --group requires-db
   (adapters), `src/Interface` (HTTP controllers).
 - `frontend/` — Next.js client; `tools/` — the documentation validation
   suite.
-- The two application-owned domain seams, each currently an interface with
-  no adapter behind it: `src/Domain/Ai` (`ModelGateway`,
+- The application-owned domain seams: `src/Domain/Ai` (`ModelGateway`,
   `EmbeddingGateway` — [ADR-0008](../adr/0008-provider-neutral-ai-boundary.md))
   and `src/Domain/Ohttp` (`OhttpTransport` —
   [ADR-0005](../adr/0005-ohttp-behind-transport-abstraction.md)).
+  M2 ships the single M2 seam adapter, the deterministic test adapter
+  behind `EmbeddingGateway` (`Infrastructure\Ai`);
+  `ModelGateway` and `OhttpTransport` have no adapter behind them yet —
+  real provider selection is OQ-05, and no provider SDK exists in the
+  dependency set.
 - Database schema changes live as versioned Doctrine PHP migrations in
   `backend/migrations/`; the one-shot `migrate` compose service applies
   them (`--all-or-nothing`) on every stack start.

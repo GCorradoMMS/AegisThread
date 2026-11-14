@@ -1,15 +1,21 @@
-# AegisThread CI — Milestone M1.
+# AegisThread CI — Milestone M2.
 #
-# Job → M1 outcome mapping (docs/development/implementation-plan.md, M1):
-#   docs-validation : the M0 documentation validation suite (V1–V18) runs in
-#                     CI — "CI runs the M0 validation suite" outcome.
+# Job → outcome mapping (docs/development/implementation-plan.md):
+#   docs-validation : the documentation validation suite (V1–V18) runs in
+#                     CI — "CI runs the validation suite" outcome.
 #   backend         : the backend image builds against the runtime of record
 #                     (PHP 8.5, ADR-0009); PHPUnit (default suites with the
 #                     unreachable-DB contract DSN, then --group requires-db
 #                     against live PostgreSQL), PHPStan, and PHP-CS-Fixer
 #                     run inside the image; the Compose stack comes up
-#                     health-checked and its healthy / degraded /
-#                     frontend-unavailable paths are exercised over HTTP.
+#                     health-checked (backend, worker, postgres, frontend),
+#                     its healthy / degraded / frontend-unavailable paths
+#                     are exercised over HTTP, the M2 ingestion pipeline is
+#                     demonstrated end to end (submission → queued row →
+#                     worker outage durability → consumption → completed),
+#                     the latency demo asserts the NF1 completion share,
+#                     and a content canary proves document content never
+#                     reaches logs or queue rows.
 #   frontend        : the Next.js client slice lints, typechecks (with
 #                     generated route types), unit-tests (Vitest), and builds.
 #
@@ -91,7 +97,7 @@ jobs:
         run: |
           for i in $(seq 1 60); do
             healthy=$(docker compose ps --format json | grep -c '"Health":"healthy"' || true)
-            if [ "$healthy" -ge 3 ]; then
+            if [ "$healthy" -ge 4 ]; then
               echo "healthy services: $healthy"
               exit 0
             fi
@@ -117,12 +123,161 @@ jobs:
       - name: Smoke — /api/configuration reports the live positive values
         # Proves the report reflects the REAL stack: database reachable,
         # migrations applied, pgvector present — not degraded defaults.
+        # The ingestion assertion PARSES JSON instead of grepping a string:
+        # the multiplier's raw wire form is PHP-version dependent (PHP 8.5,
+        # the runtime of record, emits integral floats as `2`; PHP <= 8.4
+        # emitted `2.0`) and a numeric JSON comparison (2 == 2.0 in python)
+        # is robust against either representation.
+        #
+        # The body reaches python as a FILE ARGUMENT, never piped stdin:
+        # `python3 - <<'PY'` reads the HEREDOC as its program (stdin is
+        # the script text), so a piped body would hit EOF inside
+        # json.load and fail the step unconditionally (N1, 2026-11-08
+        # review; the reviewers' local reproduction confirmed it).
         run: |
           body=$(curl -fsS http://127.0.0.1:8081/api/configuration)
           echo "$body"
           echo "$body" | grep -q '"reachable":true'
           echo "$body" | grep -q '"state":"up-to-date"'
           echo "$body" | grep -q '"pgvector":{"available":true,"version":"0.8'
+          bodyfile=$(mktemp)
+          trap 'rm -f "$bodyfile"' EXIT
+          printf '%s' "$body" > "$bodyfile"
+          python3 - "$bodyfile" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              body = json.load(handle)
+          ingestion = body["ingestion"]
+          assert ingestion["maxDocumentBytes"] == 52428800, ingestion
+          assert ingestion["embeddingDimension"] == 1536, ingestion
+          # Numeric comparisons, not dict/string equality: 2 == 2.0 in
+          # python (both wire forms pass), while a drifted string "2"
+          # would fail loudly.
+          assert ingestion["retry"]["count"] == 3, ingestion
+          assert ingestion["retry"]["delayMs"] == 60000, ingestion
+          assert ingestion["retry"]["multiplier"] == 2, ingestion
+          assert ingestion["transport"] == {"type": "doctrine", "failureTransport": True}, ingestion
+          print("ingestion section: OK")
+          PY
+
+      - name: Smoke — seed the provisional identity row (operator data)
+        # The document routes resolve identity from the users table via the
+        # documented X-Aegis-User header; the CI user is operator-seeded
+        # data (idempotent), not app-created (OQ-16: no auth baseline yet).
+        run: |
+          docker compose exec -T postgres psql -U aegisthread -d aegisthread -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO users (id, email, tenant_id, created_at)
+          VALUES ('c1a10000-0000-4000-8000-00000000c101', 'ci-smoke@example.com',
+                  '00000000-0000-0000-0000-000000000001', now())
+          ON CONFLICT (id) DO NOTHING;
+          SQL
+
+      - name: M2 demo — worker outage loses no task (NF2); smoke submission answers 202 with a durable queue row
+        # Ordering (race fix): BOTH submissions happen while the worker is
+        # STOPPED, so the durable-row assertions cannot race a worker
+        # consuming the row between the 202 and the psql count. The outage
+        # demo and the resumption follow in the same step: stop worker →
+        # smoke submission + durable row → outage submission + durable row
+        # → start worker → both documents complete.
+        run: |
+          docker compose stop worker
+          body=$(curl -sS -o /tmp/submit.json -w '%{http_code}' -X POST \
+            -H 'Content-Type: text/plain' -H 'X-Aegis-User: c1a10000-0000-4000-8000-00000000c101' \
+            --data-binary 'CI submission smoke body' \
+            http://127.0.0.1:8081/api/documents)
+          echo "POST /api/documents -> $body"
+          test "$body" = 202
+          cat /tmp/submit.json
+          grep -q '"status":"pending"' /tmp/submit.json
+          smokeDocId=$(python3 -c 'import json;print(json.load(open("/tmp/submit.json"))["documentId"])')
+          count=$(docker compose exec -T postgres psql -U aegisthread -d aegisthread -tAc \
+            "SELECT COUNT(*) FROM messenger_messages WHERE queue_name='ingestion' AND body LIKE '%$smokeDocId%'")
+          echo "durable ingestion queue rows for the smoke document (worker stopped): $count"
+          test "$count" -ge 1
+
+          body=$(curl -sS -o /tmp/outage.json -w '%{http_code}' -X POST \
+            -H 'Content-Type: text/plain' -H 'X-Aegis-User: c1a10000-0000-4000-8000-00000000c101' \
+            --data-binary 'worker outage demo body' \
+            http://127.0.0.1:8081/api/documents)
+          test "$body" = 202 || { echo "::error::submission during outage answered $body"; exit 1; }
+          outageDocId=$(python3 -c 'import json;print(json.load(open("/tmp/outage.json"))["documentId"])')
+          count=$(docker compose exec -T postgres psql -U aegisthread -d aegisthread -tAc \
+            "SELECT COUNT(*) FROM messenger_messages WHERE queue_name='ingestion' AND body LIKE '%$outageDocId%'")
+          echo "queued rows during outage: $count"
+          test "$count" -ge 1 || { echo "::error::the task was not durable during the outage"; exit 1; }
+          docker compose start worker
+          status=''
+          for doc in "$smokeDocId" "$outageDocId"; do
+            for i in $(seq 1 60); do
+              status=$(curl -sS -H 'X-Aegis-User: c1a10000-0000-4000-8000-00000000c101' \
+                "http://127.0.0.1:8081/api/documents/$doc" \
+                | python3 -c 'import json,sys;print(json.load(sys.stdin).get("status",""))' || true)
+              if [ "$status" = "completed" ]; then break; fi
+              sleep 2
+            done
+            echo "status after resume ($doc): $status"
+            test "$status" = "completed" || { echo "::error::document never completed after the worker resumed"; exit 1; }
+          done
+
+      - name: M2 demo — ingestion latency (NF1, reference stack only)
+        run: |
+          docker compose exec -T backend \
+            php -d memory_limit=1G bin/console aegis:ingestion:latency-demo --documents=20
+
+      - name: M2 canary — document content never reaches logs or queue rows (NF3)
+        # Marker-based scan over the backend and worker container logs and
+        # BOTH queue tables (ingestion, failed), while queued and after
+        # completion. A flagged hit fails the step; markers are deleted
+        # with their document afterwards (which also exercises DELETE 204).
+        run: |
+          marker="ci-content-canary-${GITHUB_RUN_ID:-local}-9b3f2a"
+          body=$(curl -sS -o /tmp/canary.json -w '%{http_code}' -X POST \
+            -H 'Content-Type: text/plain' -H 'X-Aegis-User: c1a10000-0000-4000-8000-00000000c101' \
+            --data-binary "canary body with unique marker $marker" \
+            http://127.0.0.1:8081/api/documents)
+          test "$body" = 202 || { echo "::error::canary submission answered $body"; exit 1; }
+          docId=$(python3 -c 'import json;print(json.load(open("/tmp/canary.json"))["documentId"])')
+          fail=0
+          scan() {
+            label="$1"; shift
+            if "$@" | grep -qF "$marker"; then
+              echo "::error::canary marker found in $label (NF3 violation)"
+              fail=1
+            else
+              echo "no marker in $label"
+            fi
+          }
+          scan "backend logs (queued)"      docker compose logs backend
+          scan "worker logs (queued)"       docker compose logs worker
+          scan "queue rows (queued)"        docker compose exec -T postgres psql -U aegisthread -d aegisthread -tAc "SELECT body FROM messenger_messages"
+          status=''
+          for i in $(seq 1 60); do
+            status=$(curl -sS -H 'X-Aegis-User: c1a10000-0000-4000-8000-00000000c101' \
+              "http://127.0.0.1:8081/api/documents/$docId" \
+              | python3 -c 'import json,sys;print(json.load(sys.stdin).get("status",""))' || true)
+            if [ "$status" = "completed" ]; then break; fi
+            sleep 2
+          done
+          test "$status" = "completed" || { echo "::error::canary document never completed"; exit 1; }
+          scan "backend logs (completed)"   docker compose logs backend
+          scan "worker logs (completed)"    docker compose logs worker
+          scan "queue rows (completed)"     docker compose exec -T postgres psql -U aegisthread -d aegisthread -tAc "SELECT body FROM messenger_messages"
+          del=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
+            -H 'X-Aegis-User: c1a10000-0000-4000-8000-00000000c101' \
+            "http://127.0.0.1:8081/api/documents/$docId")
+          echo "DELETE canary document -> $del"
+          test "$del" = 204 || { echo "::error::canary deletion answered $del"; exit 1; }
+          leftover=$(docker compose exec -T postgres psql -U aegisthread -d aegisthread -tAc \
+            "SELECT COUNT(*) FROM messenger_messages WHERE body LIKE '%$docId%'")
+          test "$leftover" = 0 || { echo "::error::queue rows outlived the deleted document (R11 violation)"; fail=1; }
+          exit "$fail"
+
+      - name: Smoke — frontend renders the healthy state
+        run: |
+          page=$(curl -fsS http://127.0.0.1:3000/)
+          echo "$page" | grep -qi 'healthy'
 
       - name: Smoke — no configured secret or DSN password in any backend response
         # Leak canaries: the configured dev APP_SECRET value and the
@@ -158,11 +313,6 @@ jobs:
             fi
           done
           exit "$fail"
-
-      - name: Smoke — frontend renders the healthy state
-        run: |
-          page=$(curl -fsS http://127.0.0.1:3000/)
-          echo "$page" | grep -qi 'healthy'
 
       - name: Degraded path — postgres down means 503 in under 1 second, frontend shows degraded
         run: |

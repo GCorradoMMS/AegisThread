@@ -7,6 +7,22 @@
 # Put parameters here that don't need to change on each machine where the app is deployed
 # https://symfony.com/doc/current/best_practices.html#use-parameters-for-application-configuration
 parameters:
+    # Transport identity shared by config/packages/messenger.yaml (its
+    # failure_transport directive) and the configuration report's ingestion
+    # section (NF4: report states what is configured). The queue tests
+    # verify the real behavior over the live transport rows.
+    app.ingestion.transport_type: 'doctrine'
+    app.ingestion.failure_transport: 'failed'
+
+    # Documented defaults for the OPTIONAL ingestion variables. Referenced
+    # by the %env(default:<parameter>:VAR)% fallbacks below and in
+    # messenger.yaml — the default processor takes a PARAMETER name (not a
+    # literal), so these parameters are the single source of the defaults.
+    env.ingestion.max_document_bytes: '52428800'
+    env.ingestion.embedding_dimension: '1536'
+    env.ingestion.retry_count: '3'
+    env.ingestion.retry_delay_ms: '60000'
+    env.ingestion.retry_multiplier: '2.0'
 
 services:
     # default configuration for services in *this* file
@@ -18,6 +34,22 @@ services:
     # this creates a service per class whose id is the fully-qualified class name
     AegisThread\:
         resource: '../src/'
+
+    # Operator-configurable ingestion settings (R7, R18, R1) — the same
+    # env processors config/packages/messenger.yaml uses for the retry
+    # strategy, so configuration and behavior cannot diverge silently.
+    AegisThread\Infrastructure\Configuration\EnvIngestionSettings:
+        arguments:
+            $maxDocumentBytes: '%env(int:default:env.ingestion.max_document_bytes:INGESTION_MAX_DOCUMENT_BYTES)%'
+            $embeddingDimension: '%env(int:default:env.ingestion.embedding_dimension:EMBEDDING_DIMENSION)%'
+            $retryCount: '%env(int:default:env.ingestion.retry_count:INGESTION_RETRY_COUNT)%'
+            $retryDelayMs: '%env(int:default:env.ingestion.retry_delay_ms:INGESTION_RETRY_DELAY_MS)%'
+            $retryMultiplier: '%env(float:default:env.ingestion.retry_multiplier:INGESTION_RETRY_MULTIPLIER)%'
+
+    AegisThread\Infrastructure\Configuration\ConfiguredIngestionTransportReader:
+        arguments:
+            $transportType: '%app.ingestion.transport_type%'
+            $failureTransport: '%app.ingestion.failure_transport%'
 
     # Fail-fast environment guard: resolving a missing variable throws
     # Symfony's EnvNotFoundException naming the variable at the first

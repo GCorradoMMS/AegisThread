@@ -15,11 +15,12 @@ use Symfony\Component\Uid\Uuid;
  */
 final class UserFactory
 {
-    public function create(string $email, ?\DateTimeImmutable $createdAt = null): User
+    public function create(string $email, string $tenantId, ?\DateTimeImmutable $createdAt = null): User
     {
         return new User(
             id: Uuid::v7()->toRfc4122(),
             email: $email,
+            tenantId: $tenantId,
             createdAt: $createdAt ?? new \DateTimeImmutable(),
         );
     }

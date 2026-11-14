@@ -16,9 +16,12 @@ use Doctrine\Migrations\AbstractMigration;
  * instead of silently continuing without vector support. Idempotence comes
  * from Doctrine's migration version tracking, not from IF NOT EXISTS.
  *
- * down() reverses safely today because no vector columns exist yet — once
- * the first vector column lands, dropping the extension requires removing
- * dependent columns first.
+ * down() reverses because the migration set reverses in REVERSE ORDER:
+ * M2's downgrade drops document_chunks — the only table with a vector
+ * column (Version20261101000003) — before this migration's down() runs,
+ * so no dependent columns remain when the extension is dropped. Any
+ * future migration that adds a vector-column-bearing table must preserve
+ * that dependency order: its drop must precede this migration's down().
  */
 final class Version20261025000001 extends AbstractMigration
 {

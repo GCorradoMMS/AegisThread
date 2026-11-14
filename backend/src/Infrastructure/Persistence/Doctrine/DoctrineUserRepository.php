@@ -24,6 +24,14 @@ final class DoctrineUserRepository implements UserRepository
         $this->entityManager->flush();
     }
 
+    public function findById(string $id): ?User
+    {
+        /** @var User|null $user */
+        $user = $this->entityManager->find(User::class, $id);
+
+        return $user;
+    }
+
     public function findByEmail(string $email): ?User
     {
         /** @var User|null $user */

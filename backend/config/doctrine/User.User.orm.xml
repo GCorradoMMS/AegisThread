@@ -8,10 +8,15 @@
          the Domain layer and violate its purity boundary. File name is
          User.User.orm.xml (SymfonyFileLocator: namespace segments become
          dots). `guid` maps to a native PostgreSQL uuid column while keeping
-         the PHP type a string; app-assigned identity (no generator). -->
+         the PHP type a string; app-assigned identity (no generator).
+         created_at uses the custom timestamptz_immutable type (registered
+         in config/packages/doctrine.yaml): the parent datetimetz_immutable
+         parser cannot read PostgreSQL's timestamptz text output (short
+         "+00" offset, microseconds). -->
     <entity name="AegisThread\Domain\User\User" table="users">
         <id name="id" type="guid" column="id"/>
         <field name="email" type="string" length="255" nullable="false" unique="true"/>
-        <field name="createdAt" type="datetimetz_immutable" column="created_at" nullable="false"/>
+        <field name="tenantId" type="guid" column="tenant_id" nullable="false"/>
+        <field name="createdAt" type="timestamptz_immutable" column="created_at" nullable="false"/>
     </entity>
 </doctrine-mapping>

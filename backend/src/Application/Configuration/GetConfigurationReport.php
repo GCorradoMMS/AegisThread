@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AegisThread\Application\Configuration;
 
 use AegisThread\Application\Health\DatabaseHealthProbe;
+use AegisThread\Application\Ingestion\IngestionSettings;
 
 /**
  * Use case: compose the configuration report from infrastructure ports.
@@ -23,6 +24,8 @@ final class GetConfigurationReport
         private readonly PgvectorAvailabilityProbe $pgvectorAvailabilityProbe,
         private readonly ServerVersionReader $serverVersionReader,
         private readonly RequiredVariablesReader $requiredVariablesReader,
+        private readonly IngestionSettings $ingestionSettings,
+        private readonly IngestionTransportReader $ingestionTransportReader,
     ) {
     }
 
@@ -38,6 +41,12 @@ final class GetConfigurationReport
         $executed = 0;
         $latest = null;
         $pgvectorVersion = null;
+        $ingestionSection = new IngestionSection(
+            maxDocumentBytes: null,
+            embeddingDimension: null,
+            retry: null,
+            transport: null,
+        );
 
         try {
             foreach ($this->requiredVariablesReader->requiredVariables() as $name => $set) {
@@ -84,6 +93,29 @@ final class GetConfigurationReport
             $pgvectorVersion = null;
         }
 
+        try {
+            $ingestionSection = new IngestionSection(
+                maxDocumentBytes: $this->ingestionSettings->maxDocumentBytes(),
+                embeddingDimension: $this->ingestionSettings->embeddingDimension(),
+                retry: new RetrySubSection(
+                    count: $this->ingestionSettings->retryCount(),
+                    delayMs: $this->ingestionSettings->retryDelayMs(),
+                    multiplier: $this->ingestionSettings->retryMultiplier(),
+                ),
+                transport: new TransportSubSection(
+                    type: $this->ingestionTransportReader->type(),
+                    failureTransport: $this->ingestionTransportReader->failureTransportEnabled(),
+                ),
+            );
+        } catch (\Throwable) {
+            $ingestionSection = new IngestionSection(
+                maxDocumentBytes: null,
+                embeddingDimension: null,
+                retry: null,
+                transport: null,
+            );
+        }
+
         return new ConfigurationReport(
             environment: new EnvironmentSection(
                 name: $environmentName,
@@ -108,6 +140,7 @@ final class GetConfigurationReport
                     version: $pgvectorVersion,
                 ),
             ),
+            ingestion: $ingestionSection,
             generatedAt: new \DateTimeImmutable(),
         );
     }

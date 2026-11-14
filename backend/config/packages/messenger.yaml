@@ -1,0 +1,31 @@
+framework:
+    messenger:
+        # Exhausted retries land here for operator inspection (R8): no
+        # silent drop, no auto-redelivery from this transport. The queue
+        # name is a shared parameter (config/services.yaml) so the
+        # configuration report's ingestion section cannot diverge from the
+        # actual wiring.
+        failure_transport: '%app.ingestion.failure_transport%'
+
+        transports:
+            # Ingestion tasks (ProcessDocumentMessage). PostgreSQL-backed
+            # via the Doctrine transport (ADR-0011): durable rows in
+            # messenger_messages, queue_name separation per queue.
+            async_ingestion:
+                dsn: 'doctrine://default?queue_name=ingestion'
+                retry_strategy:
+                    # R7: operator-configurable via env, not code constants.
+                    # The %env(default:...)% fallbacks reference the shared
+                    # default parameters in config/services.yaml (the
+                    # processor takes a parameter name, not a literal).
+                    max_retries: '%env(int:default:env.ingestion.retry_count:INGESTION_RETRY_COUNT)%'
+                    delay: '%env(int:default:env.ingestion.retry_delay_ms:INGESTION_RETRY_DELAY_MS)%'
+                    multiplier: '%env(float:default:env.ingestion.retry_multiplier:INGESTION_RETRY_MULTIPLIER)%'
+                    jitter: 0.1
+            failed:
+                dsn: 'doctrine://default?queue_name=failed'
+
+        routing:
+            # Never synchronous: a document submission must not block on
+            # parsing/embedding (R2).
+            AegisThread\Application\Ingestion\Message\ProcessDocumentMessage: async_ingestion

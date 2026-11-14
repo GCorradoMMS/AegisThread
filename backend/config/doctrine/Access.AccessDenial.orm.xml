@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping
+                                      https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+
+    <!-- XML mapping on purpose: PHP attributes would import Doctrine into
+         the Domain layer and violate its purity boundary (same convention
+         as User.User.orm.xml). tenant_id and actor_user_id are nullable ON
+         PURPOSE (R14: denials are recordable even without a resolvable
+         actor); the tenants foreign key is schema-authored by the
+         migration set, not by the mapping. -->
+    <entity name="AegisThread\Domain\Access\AccessDenial" table="access_denials">
+        <id name="id" type="guid" column="id"/>
+        <field name="tenantId" type="guid" column="tenant_id" nullable="true"/>
+        <field name="actorUserId" type="guid" column="actor_user_id" nullable="true"/>
+        <field name="objectType" type="string" length="64" column="object_type" nullable="false"/>
+        <field name="objectId" type="guid" column="object_id" nullable="false"/>
+        <field name="action" type="string" length="64" nullable="false"/>
+        <field name="decision" type="string" length="32" nullable="false"/>
+        <field name="occurredAt" type="timestamptz_immutable" column="occurred_at" nullable="false"/>
+    </entity>
+</doctrine-mapping>

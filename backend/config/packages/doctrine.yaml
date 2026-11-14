@@ -2,6 +2,18 @@ doctrine:
     dbal:
         url: '%env(resolve:DATABASE_URL)%'
 
+        # Custom DBAL types for columns the migration set authors directly
+        # (ADR-0012, ADR-0002: PostgreSQL is the schema authority). The
+        # database DDL is migration-authored; the types convert between the
+        # domain values and the PostgreSQL text forms for ORM hydration.
+        types:
+            # pgvector embedding column.
+            vector: AegisThread\Infrastructure\Persistence\Doctrine\Type\VectorType
+            # TIMESTAMPTZ columns: the parent datetimetz_immutable type
+            # cannot parse PostgreSQL's timestamptz text output
+            # ("2026-11-08 19:57:26.412917+00"); this one can.
+            timestamptz_immutable: AegisThread\Infrastructure\Persistence\Doctrine\Type\TimestamptzImmutableType
+
         # Pinned here (not in the DATABASE_URL DSN) so DBAL never has to
         # detect the platform version from the connection — a bare DSN makes
         # DBAL fail with `Invalid platform version ""`. Matches the
