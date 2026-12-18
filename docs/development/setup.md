@@ -67,12 +67,17 @@ or network-policy claims beyond the compose binding itself.
 ### The worker service
 
 The `worker` service runs the same backend dev image and consumes the
-`async_ingestion` queue (`php bin/console messenger:consume
+`async_ingestion` transport (`queue_name=ingestion` in
+`messenger_messages`; `php bin/console messenger:consume
 async_ingestion --time-limit=300 --memory-limit=512M`) under a restart
 wrapper: each consume run is bounded, the wrapper refreshes a heartbeat
 file between runs, and the healthcheck fails only when that file goes
 stale (360 s) — "is the worker making progress", not "is a process
-alive". The compose `restart` policy is the outer belt. Tasks are rows in
+alive". The heartbeat is refreshed only after a consume run lasting at
+least 30 s, and five consecutive short-lived runs trip the crash-loop
+exit — so a crash-looping worker goes unhealthy and is restarted instead
+of reporting healthy. The compose `restart` policy is the outer belt.
+Tasks are rows in
 `messenger_messages` (PostgreSQL, per
 [ADR-0011](../adr/0011-asynchronous-processing-on-postgresql-messenger.md)),
 so a stopped or crashed worker loses nothing; `docker compose stop worker`
@@ -97,8 +102,9 @@ A requirements checklist — not a claim that any of it exists yet:
 
 ## Environment variables
 
-This table is the canonical inventory for the M1 skeleton. "Scope" is
-where the variable is read.
+This table is the canonical inventory for the current development stack
+(M2). "Scope" is where the variable is read. R-/NF-/AC- identifiers
+reference the M2 increment brief, which is external to this repository.
 
 | Variable | Scope | Purpose | Default | Secret? |
 |---|---|---|---|---|
@@ -248,6 +254,33 @@ The rebuild re-runs the same parse → chunk → embed → store pipeline over
 the authoritative source content; output carries identifiers and lengths
 only.
 
+### Changing the embedding dimension
+
+The embedding dimension is deployment configuration, while the schema
+column is fixed by migration
+([ADR-0012](../adr/0012-embedding-dimension-deployment-configuration.md));
+changing the dimension is therefore an ordered procedure, not a
+configuration edit alone:
+
+1. Write the reviewed migration that recreates the
+   `document_chunks.embedding` vector column (and its index) for the new
+   dimension. The one-shot `migrate` compose service applies pending
+   migrations on every stack start (step 3), so the migration is applied
+   by restarting, not by editing configuration.
+2. Set `EMBEDDING_DIMENSION` to the same value on the backend **and** the
+   worker (both services read it; see the environment table above).
+3. Restart the stack (`docker compose up -d`) so both services and the
+   migration runner pick up the change.
+4. Re-derive every existing embedding:
+   `docker compose exec backend php bin/console aegis:ingestion:rebuild-artifacts --all`.
+5. Verify via the configuration report
+   (`curl -fsS http://127.0.0.1:8081/api/configuration`), which exposes
+   the configured dimension truthfully.
+
+Until the rebuild completes, stored embeddings still carry the old
+dimension; any task processed against a disagreeing dimension fails
+terminally with `DIMENSION_MISMATCH` and writes nothing.
+
 ### Latency demonstration (NF1, reference stack only)
 
 ```console
@@ -283,6 +316,11 @@ transaction (R11).
 - The backend serves through `php -S`, PHP's single-threaded development
   server: one request at a time. It exists to make the skeleton runnable,
   not to serve concurrent traffic.
+- `php -S` reads and buffers the full request body before the
+  Content-Length preflight check rejects an oversized submission with 413:
+  an oversized submission costs memory and transfer before it is
+  rejected. A production front layer with a body-size limit caps that
+  cost; `php -S` alone does not.
 - The backend image includes the development dependencies (PHPUnit,
   PHPStan, PHP-CS-Fixer) and runs the dev server as its default command.
   It is a development image, not a deployment artifact.
