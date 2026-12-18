@@ -3,9 +3,10 @@
 # AegisThread documentation validation suite (V1–V18).
 #
 # Encodes the validation strategy from
-# docs/development/implementation-plan.md ("Validation strategy") as adapted
-# for M1 on 2026-10-25: V6, V10, and V12 in their adapted forms; V1–V5, V7–V9,
-# V11, and V13–V18 with the Increment 0 literals unchanged.
+# docs/development/implementation-plan.md ("Validation strategy"): adapted
+# for M1 on 2026-10-25 (V6, V10, and V12) and re-adapted for M2 on
+# 2026-11-01 (V1, V10, and V12); V2–V5, V7–V9, V11, and V13–V18 with the
+# Increment 0 literals unchanged.
 #
 # Usage: run from the repository root (the script re-roots itself relative to
 # its own location, so invoking it by path from elsewhere works too):
