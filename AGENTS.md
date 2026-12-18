@@ -9,8 +9,10 @@ identifiers, and URLs. Do not use the previous working name "VeilDesk".
 
 AegisThread is a Symfony/PHP application that will embed an AI runtime whose
 orchestration approach is intentionally undecided — see
-[ADR-0006](docs/adr/0006-ai-runtime-orchestration-deferred.md). The repository
-is currently an empty scaffold: the conventions below are binding for all code
+[ADR-0006](docs/adr/0006-ai-runtime-orchestration-deferred.md). The M1
+foundation and the M2 ingestion/persistence increments are implemented (see
+the [Implementation status](README.md#implementation-status) section of the
+README); the conventions below are binding for all code
 as it lands. They describe how we build, not a claim that features already
 exist — never assume a component, bundle, or test suite is present; inspect
 before planning.
