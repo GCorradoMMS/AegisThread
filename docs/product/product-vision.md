@@ -108,8 +108,9 @@ work but are not product features:
 ## Product-level non-goals
 
 - **No multi-tenant SaaS claims.** AegisThread makes no SaaS offering or
-  claim; the deployment topology is an open decision (OQ-01 in the
-  [register](../development/implementation-plan.md#open-questions-and-assumptions-register)).
+  claim. The deployment topology is decided — single-tenant deployment
+  ([ADR-0010](../adr/0010-single-tenant-deployment-with-row-level-tenant-scoping.md)) —
+  which is a topology statement, not a SaaS offering or claim.
 - **No consumer product.** The target users are organizational roles, not
   consumers.
 - **No commitment to an orchestration framework or external runtime.** How
@@ -128,4 +129,4 @@ work but are not product features:
 - [MVP scope](mvp-scope.md)
 - [System design](../architecture/system-design.md)
 - [Implementation plan](../development/implementation-plan.md)
-- [ADR-0001](../adr/0001-modular-monolith-first.md) through [ADR-0009](../adr/0009-symfony-8x-line-and-php-runtime.md)
+- [ADR-0001](../adr/0001-modular-monolith-first.md) through [ADR-0012](../adr/0012-embedding-dimension-deployment-configuration.md)

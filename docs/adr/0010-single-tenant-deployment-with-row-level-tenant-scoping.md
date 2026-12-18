@@ -24,10 +24,12 @@ Only the enforcement level of the topology decision was open.
    administration).
 2. **Isolation is nevertheless enforced at the row level, in the storage
    layer, now.** Every tenant-scoped row carries its tenant identity; every
-   storage port method takes the tenant identity as a required parameter, so
-   no storage API exists that admits an unscoped query; schema-level belt
-   constraints (composite keys and composite foreign keys keyed by tenant)
-   make a cross-tenant row reference unrepresentable.
+   storage port method takes the tenant identity as a required parameter
+   (or via an aggregate that itself carries the tenant, as the
+   storage-boundary test asserts), so no storage API exists that admits an
+   unscoped query; schema-level belt constraints (composite keys and
+   composite foreign keys keyed by tenant) make a cross-tenant row
+   reference unrepresentable.
 3. **PostgreSQL row-level security (RLS) is deferred** to post-M2 hardening.
    It is recorded as candidate defense-in-depth, not as an M2 dependency.
 

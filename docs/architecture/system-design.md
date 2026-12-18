@@ -376,9 +376,9 @@ below are authoritative for the architecture
   **no cross-tenant read path shall exist at any layer** — storage,
   retrieval, memory, or tool execution — by design, and to be verified once
   implementation exists. Every read and write is tenant-scoped. Isolation is
-  a hard requirement independent of the deployment topology, which remains
-  open
-  ([OQ-01](../development/implementation-plan.md#open-questions-and-assumptions-register)).
+  a hard requirement independent of the deployment topology, which is
+  decided: single-tenant deployment with row-level tenant scoping
+  ([ADR-0010](../adr/0010-single-tenant-deployment-with-row-level-tenant-scoping.md)).
 - **Object-level authorization.** Every read and write of a user-derived
   resource — user-derived data in all three state domains of
   [ADR-0003](../adr/0003-separated-ai-state-persistence.md) (semantic
@@ -486,6 +486,9 @@ the research dossier verified on 2026-10-24; rows re-verified during M1
 | [ADR-0007](../adr/0007-mcp-capability-boundary.md) | MCP as a scoped capability boundary | Tools reachable only through MCP with application authorization independent of the model. | Accepted |
 | [ADR-0008](../adr/0008-provider-neutral-ai-boundary.md) | Provider-neutral AI integration boundary | All model/embedding access behind an application-owned seam; no provider named. | Accepted |
 | [ADR-0009](../adr/0009-symfony-8x-line-and-php-runtime.md) | Symfony 8.x line and PHP 8.5 runtime | 8.x line starting at 8.1; PHP 8.5 Docker runtime; upgrade cadence to 8.4 LTS accepted. | Accepted |
+| [ADR-0010](../adr/0010-single-tenant-deployment-with-row-level-tenant-scoping.md) | Single-tenant deployment with row-level tenant scoping | Deployments are single-tenant; tenant isolation is enforced at the row level in the storage layer; PostgreSQL row-level security is deferred to post-M2 hardening. | Accepted |
+| [ADR-0011](../adr/0011-asynchronous-processing-on-postgresql-messenger.md) | Asynchronous processing on Symfony Messenger over the PostgreSQL Doctrine transport | Durable queue and failure transport on the PostgreSQL source of truth; identifier-only payloads, atomic enqueue, delete-wins; retry backoff is configuration. | Proposed for human approval; implementation follows the M2-approved plan |
+| [ADR-0012](../adr/0012-embedding-dimension-deployment-configuration.md) | Embedding dimension as deployment configuration | Dimension is deployment configuration (default 1536) checked against the migration-defined schema column and the adapter; mismatch fails safe; schema changes require a reviewed migration. | Proposed for human approval; implementation follows the M2-approved plan |
 
 ## Glossary
 
@@ -497,4 +500,4 @@ All terms are defined once in the [glossary](../product/glossary.md).
 - [MVP scope](../product/mvp-scope.md)
 - [Implementation plan](../development/implementation-plan.md)
 - [Glossary](../product/glossary.md)
-- [ADR-0001](../adr/0001-modular-monolith-first.md) through [ADR-0009](../adr/0009-symfony-8x-line-and-php-runtime.md)
+- [ADR-0001](../adr/0001-modular-monolith-first.md) through [ADR-0012](../adr/0012-embedding-dimension-deployment-configuration.md)
